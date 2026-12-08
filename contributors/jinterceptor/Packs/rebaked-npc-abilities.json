@@ -2,7 +2,7 @@
   "type": "lancer-automations-pack",
   "version": 1,
   "name": "Re:Baked NPC Automations — Core and Grunts",
-  "exportDate": "2026-12-05T16:10:36.426Z",
+  "exportDate": "2026-12-08T10:06:16.746Z",
   "itemReactions": {
     "npc-rebake_npcf_abjure_priest": {
       "itemType": "any",
@@ -9957,5 +9957,96 @@
       ]
     }
   },
-  "generalReactions": {}
+  "generalReactions": {
+    "Abjure - Attack Roll Heat": {
+      "triggers": [
+        "onRoll"
+      ],
+      "evaluate": "if (![\"attackRoll\", \"techAttackRoll\"].includes(triggerData.rollType))\n    return false;\n\nif (api.getFlowFlag(triggerData, \"abjureAttackHeatApplied\"))\n    return false;\n\nreturn api.findEffectsOnToken(\n    reactorToken,\n    \"Abjure\",\n    { hasFlags: [\"abjureHeat\"] }\n).some(effect =>\n    Number(effect.flags?.[\"lancer-automations\"]?.abjureHeat ?? 0) > 0\n);",
+      "comments": "",
+      "triggerDescription": "",
+      "effectDescription": "Characters affected by Abjure take the stored tier-scaled Heat each time they make an attack roll.",
+      "isReaction": false,
+      "actionType": "Automation",
+      "frequency": "Unlimited",
+      "checkReaction": false,
+      "requireCanProvoke": false,
+      "checkUsage": false,
+      "autoActivate": true,
+      "awaitActivationCompletion": true,
+      "onlyOnSourceMatch": false,
+      "activationType": "code",
+      "activationMode": "instead",
+      "activationMacro": "",
+      "activationCode": "api.setFlowFlag(\n    triggerData,\n    \"abjureAttackHeatApplied\"\n);\n\nconst abjures = api.findEffectsOnToken(\n    reactorToken,\n    \"Abjure\",\n    { hasFlags: [\"abjureHeat\"] }\n).filter(effect =>\n    Number(effect.flags?.[\"lancer-automations\"]?.abjureHeat ?? 0) > 0\n);\n\nconst rollCount = Math.max(\n    1,\n    triggerData.targets?.length ?? 0\n);\n\nfor (const effect of abjures) {\n    const heat = Number(\n        effect.flags[\"lancer-automations\"].abjureHeat\n    );\n\n    for (let i = 0; i < rollCount; i++) {\n        await api.executeDamageRoll(\n            reactorToken,\n            [reactorToken],\n            heat,\n            \"Heat\",\n            \"Abjure\"\n        );\n    }\n}",
+      "onInit": "",
+      "onMessage": "",
+      "triggerSelf": true,
+      "triggerOther": false,
+      "outOfCombat": true,
+      "dispositionFilter": null
+    },
+    "Follower Count Boost": {
+      "triggers": [
+        "onActivation"
+      ],
+      "evaluate": "function evaluate(triggerType, triggerData, reactorToken, item, activationName, api) {\n    if (triggerData.actionName !== \"Follower Count Boost\") return false;\n    if (triggerData.triggeringToken?.id !== reactorToken.id) return false;\n\n    return !!api.getActorFlags(\n        reactorToken.actor,\n        \"followerCountTargetId\",\n    );\n}\n",
+      "comments": "",
+      "triggerDescription": "",
+      "effectDescription": "Once per turn, Boost up to Speed as a free action directly toward the active Follower Count target.",
+      "isReaction": false,
+      "actionType": "Free Action",
+      "frequency": "1/Round",
+      "checkReaction": false,
+      "requireCanProvoke": false,
+      "checkUsage": false,
+      "autoActivate": true,
+      "awaitActivationCompletion": true,
+      "onlyOnSourceMatch": true,
+      "sceneReactor": "off",
+      "sceneId": "",
+      "activationType": "code",
+      "activationMode": "instead",
+      "activationMacro": "",
+      "activationCode": "async function activation(triggerType, triggerData, reactorToken, item, activationName, api) {\n    const combat = game.combat;\n    const turnKey = combat?.started\n        ? `${combat.id}:${combat.round}:${combat.turn}`\n        : null;\n\n    const usedTurnKey = api.getActorFlags(\n        reactorToken.actor,\n        \"followerCountBoostUsedTurnKey\",\n    );\n\n    if (turnKey && usedTurnKey === turnKey) {\n        ui.notifications.warn(\n            \"Follower Count Boost has already been used this turn.\",\n        );\n        return;\n    }\n\n    const targetId = api.getActorFlags(\n        reactorToken.actor,\n        \"followerCountTargetId\",\n    );\n\n    const target = targetId\n        ? canvas.tokens.get(targetId)\n        : null;\n\n    if (!target?.actor) {\n        ui.notifications.warn(\n            `Follower Count: ${reactorToken.name} no longer has a valid target.`,\n        );\n        return;\n    }\n\n    const blockedStatuses = [\n        [\"immobilized\", \"Immobilized\"],\n        [\"slow\", \"Slowed\"],\n        [\"prone\", \"Prone\"],\n        [\"stunned\", \"Stunned\"],\n        [\"shutdown\", \"Shutdown\"],\n    ];\n\n    const blocked = blockedStatuses.find(([status]) =>\n        api.hasStatus(reactorToken, status),\n    );\n\n    if (blocked) {\n        ui.notifications.warn(\n            `Follower Count: ${reactorToken.name} is ${blocked[1]} and cannot Boost.`,\n        );\n        return;\n    }\n\n    const speed = Number(api.tokenSpeed(reactorToken) ?? 0);\n    if (speed <= 0) return;\n\n    const startingPosition = api.getTokenPosition(reactorToken);\n\n    await api.addActorFlags(reactorToken.actor, {\n        followerCountBoostActive: {\n            targetId: target.id,\n        },\n    });\n\n    let result = null;\n\n    try {\n        result = await api.moveToken(reactorToken, {\n            range: speed,\n            cost: 0,\n            title: \"FOLLOWER COUNT BOOST\",\n            description: `Move up to Speed toward ${target.name}. Your final position must be closer to the target.`,\n        });\n    }\n    finally {\n        await api.removeActorFlags(reactorToken.actor, {\n            followerCountBoostActive: true,\n        });\n    }\n\n    const endingPosition = api.getTokenPosition(reactorToken);\n    const actuallyMoved = !!result\n        && !api.samePosition(startingPosition, endingPosition);\n\n    if (!actuallyMoved) return;\n\n    if (turnKey) {\n        await api.addActorFlags(reactorToken.actor, {\n            followerCountBoostUsedTurnKey: turnKey,\n        });\n    }\n}\n",
+      "onInit": "",
+      "onMessage": "",
+      "triggerSelf": true,
+      "triggerOther": false,
+      "triggerTarget": false,
+      "outOfCombat": false,
+      "dispositionFilter": null
+    },
+    "Sniper's Mark Fall Prone": {
+      "triggers": [
+        "onActivation"
+      ],
+      "evaluate": "function evaluate(triggerType, triggerData, reactorToken, item, activationName, api) {\n    if (triggerData.triggeringToken?.id !== reactorToken.id) return false;\n    if (triggerData.actionName !== \"Fall Prone (Sniper's Mark)\") return false;\n\n    return api.findEffectsOnToken(reactorToken, \"Sniper's Mark\").length > 0\n        && !api.hasStatus(reactorToken, \"prone\");\n}\n",
+      "comments": "",
+      "triggerDescription": "",
+      "effectDescription": "Allows a character with Sniper's Mark to drop Prone as a free action.",
+      "isReaction": false,
+      "actionType": "Automation",
+      "frequency": "Unlimited",
+      "checkReaction": false,
+      "requireCanProvoke": false,
+      "checkUsage": false,
+      "autoActivate": true,
+      "awaitActivationCompletion": true,
+      "onlyOnSourceMatch": false,
+      "sceneReactor": "off",
+      "sceneId": "",
+      "activationType": "code",
+      "activationMode": "instead",
+      "activationMacro": "",
+      "activationCode": "async function activation(triggerType, triggerData, reactorToken, item, activationName, api) {\n    await api.applyEffectsToTokens({\n        tokens: [reactorToken],\n        effectNames: [\"prone\"],\n        note: \"Sniper's Mark\",\n        duration: { label: \"indefinite\" }\n    });\n}\n",
+      "onInit": "",
+      "onMessage": "",
+      "triggerSelf": true,
+      "triggerOther": false,
+      "triggerTarget": false,
+      "outOfCombat": true,
+      "dispositionFilter": null
+    }
+  }
 }
